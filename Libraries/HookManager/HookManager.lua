@@ -5,7 +5,6 @@ HookLibrary.Hooks = {}
 
 local UnpackLimit = 200
 
-
 -- // Helpers
 local function HasOTH()
     return type(oth) == 'table'
@@ -110,7 +109,6 @@ local function HookTarget(self, Target, Handler)
     return true
 end
 
-
 -- // Hooks
 function HookLibrary:Hook(Name, Handler)
     if type(Handler) ~= 'function' then
@@ -202,7 +200,6 @@ function HookLibrary:HookFunction(Target, Handler)
 
     return HookTarget(self, Target, Handler)
 end
-
 
 -- // Management
 function HookLibrary:IsHooked(Name)
