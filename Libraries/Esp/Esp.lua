@@ -144,26 +144,25 @@ local function JointPos(Node, Part, Bottom)
 end
 
 -- // Box fitting
-local function RestPose(Root, Parts)
-	local Rest, Links = { [Root] = CFrame.identity }, {}
-	for I = 1, #Parts + 1 do
-		for _, Joint in (Parts[I] or Root):GetChildren() do
-			if (Joint:IsA('JointInstance') or Joint:IsA('AnimationConstraint')) and Joint.Part0 and Joint.Part1 then
-				Links[#Links + 1] = Joint
-			end
-		end
+local function RestPose(Root, Parts, Joints)
+	local Rest, Included = { [Root] = CFrame.identity }, { [Root] = true }
+	for _, Part in Parts do
+		Included[Part] = true
 	end
 
 	local Linked = true
 	while Linked do
 		Linked = false
-		for _, Joint in Links do
-			local A, B = Joint.Part0, Joint.Part1
-			if Rest[A] and not Rest[B] then
-				Rest[B] = Rest[A] * Joint.C0 * Joint.C1:Inverse()
-				Linked = true
-			elseif Rest[B] and not Rest[A] then
-				Rest[A] = Rest[B] * Joint.C1 * Joint.C0:Inverse()
+		for _, Link in Joints do
+			local Joint, A, B = Link[1], Link[2], Link[3]
+			if Included[A] and Included[B] and (Rest[A] ~= nil) ~= (Rest[B] ~= nil) then
+				local Rel = Joint:IsA('WeldConstraint') and A.CFrame:ToObjectSpace(B.CFrame)
+					or Joint.C0 * Joint.C1:Inverse()
+				if Rest[A] then
+					Rest[B] = Rest[A] * Rel
+				else
+					Rest[A] = Rest[B] * Rel:Inverse()
+				end
 				Linked = true
 			end
 		end
@@ -631,24 +630,16 @@ function ESP:Project(World)
 	return V.X, V.Y, On, V.Z
 end
 
-function ESP:IsRagdolled(Hum, Char)
+function ESP:IsRagdolled(Hum)
 	if not Hum or not Ragdolled[Hum:GetState()] or Hum.Sit or Hum.SeatPart then
 		return false
 	end
 
-	Char = Char or Hum.Parent
 	local Root = Hum.RootPart
-	if (Char and Char:FindFirstChild('SeatWeld')) or (Root and Root:FindFirstChild('SeatWeld')) then
-		return false
-	end
-
 	if Root then
-		for _, Joint in Root:GetChildren() do
-			if Joint:IsA('Weld') or Joint:IsA('WeldConstraint') or Joint:IsA('Motor6D') then
-				local Other = (Joint.Part0 == Root and Joint.Part1) or (Joint.Part1 == Root and Joint.Part0)
-				if Other and (Other:IsA('Seat') or Other:IsA('VehicleSeat')) then
-					return false
-				end
+		for _, Part in Root:GetConnectedParts(false) do
+			if Part:IsA('Seat') or Part:IsA('VehicleSeat') then
+				return false
 			end
 		end
 	end
@@ -1361,7 +1352,7 @@ ESP.Skel = Class()
 
 function ESP.Skel:New()
 	local Self = Base.New(self)
-	Self['Map'], Self['Pairs'] = {}, {}
+	Self['Map'], Self['Pairs'], Self['Links'] = {}, {}, {}
 	return Self
 end
 
@@ -1371,27 +1362,62 @@ function ESP.Skel:Hide()
 	end
 end
 
-function ESP.Skel:Build(Hum, Now)
-	local Map, Char = self['Map'], Hum.Parent
+function ESP.Skel:Joints(Hum, Now)
+	local Links, Char = self['Links'], Hum.Parent
 	if self['Hum'] == Hum and Now - self['Stamp'] < 0.5 then
-		return Map
+		return Links
 	end
 
 	self['Hum'], self['Stamp'] = Hum, Now
+	local Count, Changed = 0, false
+	for _, Joint in Char:GetDescendants() do
+		if not (Joint:IsA('JointInstance') or Joint:IsA('AnimationConstraint') or Joint:IsA('WeldConstraint')) then
+			continue
+		end
+		local A, B = Joint.Part0, Joint.Part1
+		if not A or not B or A == B or (A.Parent ~= Char and B.Parent ~= Char)
+			or not A:IsDescendantOf(Char) or not B:IsDescendantOf(Char)
+			or Joint:FindFirstAncestorWhichIsA('Tool') then
+			continue
+		end
+		if A.Parent == Char and B.Parent == Char and Joint:FindFirstAncestorWhichIsA('Accoutrement') then
+			continue
+		end
+		Count += 1
+		local Link = Links[Count]
+		if not Link or Link[1] ~= Joint or Link[2] ~= A or Link[3] ~= B then
+			Links[Count] = { Joint, A, B }
+			Changed = true
+		end
+	end
+	if Changed or Count ~= #Links then
+		self['Revision'] = (self['Revision'] or 0) + 1
+	end
+	for I = #Links, Count + 1, -1 do
+		Links[I] = nil
+	end
+	return Links
+end
+
+function ESP.Skel:Build(Hum, Now)
+	local Map, Links = self['Map'], self:Joints(Hum, Now)
+	if self['MappedStamp'] == self['Stamp'] and self['MappedHum'] == Hum then
+		return Map
+	end
+
+	self['MappedStamp'], self['MappedHum'] = self['Stamp'], Hum
 	table.clear(Map)
 
 	local IsR15 = Hum.RigType == Enum.HumanoidRigType.R15
 	local Incoming, HasChild = {}, {}
 	local Neck, Waist
-	for _, Motor in Char:GetDescendants() do
-		if not (Motor:IsA('Motor6D') or Motor:IsA('AnimationConstraint'))
-			or Motor:FindFirstAncestorWhichIsA('Accoutrement')
-			or Motor:FindFirstAncestorWhichIsA('Tool') then
+	for _, Link in Links do
+		local Motor, A, B = Link[1], Link[2], Link[3]
+		if not (Motor:IsA('Motor6D') or Motor:IsA('AnimationConstraint')) then
 			continue
 		end
 
-		local A, B = Motor.Part0, Motor.Part1
-		if A == B or not IsBodyPart(Hum, A) or not IsBodyPart(Hum, B) or Incoming[B] then
+		if not IsBodyPart(Hum, A) or not IsBodyPart(Hum, B) or Incoming[B] then
 			continue
 		end
 
@@ -1471,6 +1497,7 @@ function ESP.Skel:Kill()
 		self['Pairs'] = nil
 	end
 	table.clear(self['Map'])
+	table.clear(self['Links'])
 end
 
 ESP.HL = Class()
@@ -1680,23 +1707,30 @@ function ESP.Object:Limbs(Char, Root, Now)
 
 	self['Stamp'] = Now
 	local Old, Limb, Head = self['Limb'], self['Spare'], self['HeadPart']
+	local Skel = self['Skel']
+	local Joints = Skel:Joints(self['Hum'], Now)
 	table.clear(Limb)
 
 	for _, Part in Char:GetChildren() do
 		if IsBodyPart(self['Hum'], Part) then
 			Limb[#Limb + 1] = Part
-		elseif Head and Part:IsA('Accessory') then
-			local Handle = Part:FindFirstChild('Handle')
-			local Weld = Handle and Handle:FindFirstChildWhichIsA('JointInstance')
-			if Weld and (Weld.Part0 == Head or Weld.Part1 == Head) then
-				Limb[#Limb + 1] = Handle
+		end
+	end
+
+	if Head then
+		for _, Link in Joints do
+			local A, B = Link[2], Link[3]
+			local Part = (A == Head and B) or (B == Head and A)
+			local Accessory = Part and Part:FindFirstAncestorWhichIsA('Accessory')
+			if Accessory and Accessory.Parent == Char and not table.find(Limb, Part) then
+				Limb[#Limb + 1] = Part
 			end
 		end
 	end
 
 	self['Limb'], self['Spare'] = Limb, Old
 
-	local Same = self['Base'] == Root and #Old == #Limb
+	local Same = self['Base'] == Root and self['RigRevision'] == Skel['Revision'] and #Old == #Limb
 	for I = 1, Same and #Limb or 0 do
 		if Old[I] ~= Limb[I] then
 			Same = false
@@ -1706,7 +1740,8 @@ function ESP.Object:Limbs(Char, Root, Now)
 
 	if not Same and Limb[1] then
 		self['Base'] = Root
-		self['Shape'] = Shape(Limb, RestPose(Root, Limb))
+		self['RigRevision'] = Skel['Revision']
+		self['Shape'] = Shape(Limb, RestPose(Root, Limb, Joints))
 	end
 
 	return Limb
@@ -1807,7 +1842,7 @@ function ESP:Data(Obj)
 		return
 	end
 
-	local Ragdoll = self:IsRagdolled(Hum, Char)
+	local Ragdoll = self:IsRagdolled(Hum)
 	local Bx, By, Bw, Bh = self:Bounds(Obj, Char, Part, F['BoxDynamic'] or Ragdoll)
 	if not Bx then
 		return
