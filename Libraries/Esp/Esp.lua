@@ -2,22 +2,20 @@ local GetGenv, CloneRef, GetHui = getgenv, cloneref, gethui
 local IsFile, IsFolder, MakeFolder = isfile, isfolder, makefolder
 local ReadFile, WriteFile, GetCustomAsset = readfile, writefile, getcustomasset
 
-local Env = GetGenv and GetGenv() or _G
 local Cache = {}
-local Services = Env.Services
+local Services = GetGenv().Services
 
 -- // Samet's cloneref service cacher | https://github.com/sametexe001
 if not Services then
 	Services = setmetatable({}, {
 		__index = function(_, Name)
 			if not Cache[Name] then
-				local Service = game:GetService(Name)
-				Cache[Name] = CloneRef and CloneRef(Service) or Service
+				Cache[Name] = CloneRef(game:GetService(Name))
 			end
 			return Cache[Name]
 		end,
 	})
-	Env.Services = Services
+	GetGenv().Services = Services
 end
 
 local Run = Services['RunService']
@@ -27,11 +25,11 @@ local Players = Services['Players']
 local Workspace = Services['Workspace']
 local Input = Services['UserInputService']
 
-local Hui = GetGenv and CoreGui or Workspace
+local Hui = CoreGui
 if GetHui then
 	local Ok, Result = pcall(GetHui)
 	if Ok and Result then
-		Hui = CloneRef and CloneRef(Result) or Result
+		Hui = CloneRef(Result)
 	end
 end
 
@@ -267,10 +265,7 @@ local function SnapAdvances(Data)
 end
 
 local function LoadFont()
-	if not GetCustomAsset then
-		return
-	end
-	local Shared = Env.CustomFontUrl
+	local Shared = GetGenv().CustomFontUrl
 	if Shared then
 		return Font.new(Shared)
 	end
@@ -301,12 +296,12 @@ local function LoadFont()
 	}))
 
 	local Url = GetCustomAsset(JsonPath)
-	Env.CustomFontUrl = Url
+	GetGenv().CustomFontUrl = Url
 	return Font.new(Url)
 end
 
 local Ok, Tahoma = pcall(LoadFont)
-if Ok and Tahoma then
+if Ok then
 	ESP['Font'] = Tahoma
 end
 
@@ -1984,7 +1979,7 @@ function ESP:Step()
 	local F = self['F']
 	local HL = F['Highlights']
 	local Team = F['TeamCheck'] and Local.Team
-	local Menu = Env.Library
+	local Menu = GetGenv().Library
 	local Shut = Menu and Menu.Window and Menu.Window.Open
 	local Tint = self['Tint']
 	local Keys = self['TintKeys']
@@ -2049,10 +2044,9 @@ function ESP:Boot()
 		IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		DisplayOrder = 1,
-		Parent = GetGenv and Hui or Local:WaitForChild('PlayerGui'),
+		Parent = Hui,
 	})
 
-	self['LineParent'] = not Drawing and self['Gui'] or nil
 	self['Temp'], self['TempRefs'] = self:Build()
 	self['Temp'].Visible = false
 	self['Temp'].Parent = self['Gui']
@@ -2108,7 +2102,6 @@ function ESP:Unload()
 	if self['Gui'] then
 		self['Gui']:Destroy()
 		self['Gui'] = nil
-		self['LineParent'] = nil
 		self['Temp'] = nil
 		self['TempRefs'] = nil
 	end
@@ -2242,7 +2235,7 @@ function Preview:SetModel(Model, Camera)
 
 	self['Camera'] = Camera
 	if Model and Camera then
-		self['Target'] = ESP.Object:New({ Name = Local and Local.Name or Model.Name, DisplayName = Local and Local.DisplayName or Model.Name, Character = Model }, self)
+		self['Target'] = ESP.Object:New({ Name = Local.Name, DisplayName = Local.DisplayName, Character = Model }, self)
 	end
 end
 
@@ -2267,8 +2260,6 @@ function Preview:Destroy()
 	self['Gui']:Destroy()
 end
 
-if Local then
-	ESP:Init()
-end
+ESP:Init()
 
 return ESP
