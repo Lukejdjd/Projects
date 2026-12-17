@@ -2,20 +2,22 @@ local GetGenv, CloneRef, GetHui = getgenv, cloneref, gethui
 local IsFile, IsFolder, MakeFolder = isfile, isfolder, makefolder
 local ReadFile, WriteFile, GetCustomAsset = readfile, writefile, getcustomasset
 
+local Env = GetGenv and GetGenv() or _G
 local Cache = {}
-local Services = GetGenv().Services
+local Services = Env.Services
 
 -- // Samet's cloneref service cacher | https://github.com/sametexe001
 if not Services then
 	Services = setmetatable({}, {
 		__index = function(_, Name)
 			if not Cache[Name] then
-				Cache[Name] = CloneRef(game:GetService(Name))
+				local Service = game:GetService(Name)
+				Cache[Name] = CloneRef and CloneRef(Service) or Service
 			end
 			return Cache[Name]
 		end,
 	})
-	GetGenv().Services = Services
+	Env.Services = Services
 end
 
 local Run = Services['RunService']
@@ -25,11 +27,11 @@ local Players = Services['Players']
 local Workspace = Services['Workspace']
 local Input = Services['UserInputService']
 
-local Hui = CoreGui
+local Hui = GetGenv and CoreGui or Workspace
 if GetHui then
 	local Ok, Result = pcall(GetHui)
 	if Ok and Result then
-		Hui = CloneRef(Result)
+		Hui = CloneRef and CloneRef(Result) or Result
 	end
 end
 
@@ -117,13 +119,12 @@ local DepthMode = {
 	Occluded = Enum.HighlightDepthMode.Occluded,
 }
 
-local BodyPart = {}
-for _, Name in {
-	'Head', 'Torso', 'UpperTorso', 'LowerTorso', 'LeftArm', 'RightArm', 'Left Arm', 'Right Arm',
-	'LeftLeg', 'RightLeg', 'Left Leg', 'Right Leg', 'LeftUpperArm', 'RightUpperArm', 'LeftLowerArm', 'RightLowerArm',
-	'LeftHand', 'RightHand', 'LeftUpperLeg', 'RightUpperLeg', 'LeftLowerLeg', 'RightLowerLeg', 'LeftFoot', 'RightFoot',
-} do
-	BodyPart[Name] = true
+local Limb = Enum.Limb
+local BodyPartR15 = Enum.BodyPartR15
+
+local function IsBodyPart(Hum, Part)
+	return Part and Part.Parent == Hum.Parent and Part:IsA('BasePart')
+		and Part ~= Hum.RootPart and Hum:GetLimb(Part) ~= Limb.Unknown
 end
 
 local BoxVerts = {
@@ -132,77 +133,16 @@ local BoxVerts = {
 }
 
 -- // Finobe's skeleton system | https://github.com/i77lhm
--- // R15 nodes are the rig's own motors ({ Part, MotorName }), so bones meet at the real neck, shoulders, elbows, wrists, hips, knees and ankles
-local Motors = {}
-for _, Pair in {
-	{ 'Head', 'Neck' }, { 'UpperTorso', 'Waist' },
-	{ 'LeftUpperArm', 'LeftShoulder' }, { 'LeftLowerArm', 'LeftElbow' }, { 'LeftHand', 'LeftWrist' },
-	{ 'RightUpperArm', 'RightShoulder' }, { 'RightLowerArm', 'RightElbow' }, { 'RightHand', 'RightWrist' },
-	{ 'LeftUpperLeg', 'LeftHip' }, { 'LeftLowerLeg', 'LeftKnee' }, { 'LeftFoot', 'LeftAnkle' },
-	{ 'RightUpperLeg', 'RightHip' }, { 'RightLowerLeg', 'RightKnee' }, { 'RightFoot', 'RightAnkle' },
-} do
-	Motors[Pair[2]] = Pair
-end
-
-local Bones = {
-	R15 = {
-		{ 'Head', Motors['Neck'] },
-		{ Motors['Neck'], Motors['Waist'] },
-		{ Motors['Neck'], Motors['LeftShoulder'] },
-		{ Motors['LeftShoulder'], Motors['LeftElbow'] },
-		{ Motors['LeftElbow'], Motors['LeftWrist'] },
-		{ Motors['Neck'], Motors['RightShoulder'] },
-		{ Motors['RightShoulder'], Motors['RightElbow'] },
-		{ Motors['RightElbow'], Motors['RightWrist'] },
-		{ Motors['Waist'], Motors['LeftHip'] },
-		{ Motors['LeftHip'], Motors['LeftKnee'] },
-		{ Motors['LeftKnee'], Motors['LeftAnkle'] },
-		{ Motors['Waist'], Motors['RightHip'] },
-		{ Motors['RightHip'], Motors['RightKnee'] },
-		{ Motors['RightKnee'], Motors['RightAnkle'] },
-	},
-}
-
-local Joints = {
-	Neck = { 'Torso', Vec3(0, 1, 0) },
-	Pelvis = { 'Torso', Vec3(0, -1, 0) },
-	RightArm = { 'Right Arm', Vec3(0, 1, 0) },
-	LeftArm = { 'Left Arm', Vec3(0, 1, 0) },
-	RightLeg = { 'Torso', Vec3(0.5, -1, 0) },
-	LeftLeg = { 'Torso', Vec3(-0.5, -1, 0) },
-	RightHand = { 'Right Arm', Vec3(0, -1, 0) },
-	LeftHand = { 'Left Arm', Vec3(0, -1, 0) },
-	RightFoot = { 'Right Leg', Vec3(0, -1, 0) },
-	LeftFoot = { 'Left Leg', Vec3(0, -1, 0) },
-}
-
-Bones.R6 = {
-	{ 'Head', Joints['Neck'] },
-	{ Joints['Neck'], Joints['Pelvis'] },
-	{ Joints['Neck'], Joints['RightArm'] },
-	{ Joints['RightArm'], Joints['RightHand'] },
-	{ Joints['Neck'], Joints['LeftArm'] },
-	{ Joints['LeftArm'], Joints['LeftHand'] },
-	{ Joints['Pelvis'], Joints['RightLeg'] },
-	{ Joints['RightLeg'], Joints['RightFoot'] },
-	{ Joints['Pelvis'], Joints['LeftLeg'] },
-	{ Joints['LeftLeg'], Joints['LeftFoot'] },
-}
-
-local BoneMax = Max(#Bones['R15'], #Bones['R6'])
-
-local function JointName(Node)
-	if type(Node) == 'string' then
-		return Node
-	end
-	return Node[1]
-end
-
-local function JointPos(Part, Node)
-	if type(Node) == 'string' then
+local function JointPos(Node, Part, Bottom)
+	if Node ~= Part then
+		if Node.Parent and Node.Part0 and Node.Part0.Parent == Part.Parent and Node.Part1 == Part then
+			return (Part.CFrame * Node.C1).Position
+		end
+	elseif Bottom then
+		return Part.CFrame * Vec3(0, -Part.Size.Y * 0.5, 0)
+	else
 		return Part.Position
 	end
-	return Part.CFrame * Node[2]
 end
 
 -- // Box fitting
@@ -210,7 +150,7 @@ local function RestPose(Root, Parts)
 	local Rest, Links = { [Root] = CFrame.identity }, {}
 	for I = 1, #Parts + 1 do
 		for _, Joint in (Parts[I] or Root):GetChildren() do
-			if Joint:IsA('JointInstance') and Joint.Part0 and Joint.Part1 then
+			if (Joint:IsA('JointInstance') or Joint:IsA('AnimationConstraint')) and Joint.Part0 and Joint.Part1 then
 				Links[#Links + 1] = Joint
 			end
 		end
@@ -327,7 +267,10 @@ local function SnapAdvances(Data)
 end
 
 local function LoadFont()
-	local Shared = GetGenv().CustomFontUrl
+	if not GetCustomAsset then
+		return
+	end
+	local Shared = Env.CustomFontUrl
 	if Shared then
 		return Font.new(Shared)
 	end
@@ -358,12 +301,12 @@ local function LoadFont()
 	}))
 
 	local Url = GetCustomAsset(JsonPath)
-	GetGenv().CustomFontUrl = Url
+	Env.CustomFontUrl = Url
 	return Font.new(Url)
 end
 
 local Ok, Tahoma = pcall(LoadFont)
-if Ok then
+if Ok and Tahoma then
 	ESP['Font'] = Tahoma
 end
 
@@ -699,7 +642,7 @@ function ESP:IsRagdolled(Hum, Char)
 	end
 
 	Char = Char or Hum.Parent
-	local Root = Char and Char:FindFirstChild('HumanoidRootPart')
+	local Root = Hum.RootPart
 	if (Char and Char:FindFirstChild('SeatWeld')) or (Root and Root:FindFirstChild('SeatWeld')) then
 		return false
 	end
@@ -1423,86 +1366,105 @@ ESP.Skel = Class()
 
 function ESP.Skel:New()
 	local Self = Base.New(self)
-	Self['Map'] = {}
-	Self['Stamp'] = 0
+	Self['Map'], Self['Pairs'] = {}, {}
 	return Self
 end
 
 function ESP.Skel:Hide()
-	local Pairs = self['Pairs']
-	if Pairs then
-		for I = 1, BoneMax do
-			HidePair(Pairs[I])
-		end
+	for _, Pair in self['Pairs'] do
+		HidePair(Pair)
 	end
 end
 
-function ESP.Skel:Build(Char, Now)
-	if self['Char'] == Char and Now - self['Stamp'] < 0.5 then
-		return self['Map']
+function ESP.Skel:Build(Hum, Now)
+	local Map, Char = self['Map'], Hum.Parent
+	if self['Hum'] == Hum and Now - self['Stamp'] < 0.5 then
+		return Map
 	end
 
-	self['Char'] = Char
-	self['Stamp'] = Now
-
-	local Map = self['Map']
+	self['Hum'], self['Stamp'] = Hum, Now
 	table.clear(Map)
 
-	local Rig = Char:FindFirstChild('UpperTorso') and Bones['R15'] or Bones['R6']
-	local function Resolve(Node)
-		local Part = Char:FindFirstChild(JointName(Node))
-		if not Part or type(Node) == 'string' or type(Node[2]) ~= 'string' then
-			return Part, Node
+	local IsR15 = Hum.RigType == Enum.HumanoidRigType.R15
+	local Incoming, HasChild = {}, {}
+	local Neck, Waist
+	for _, Motor in Char:GetDescendants() do
+		if not (Motor:IsA('Motor6D') or Motor:IsA('AnimationConstraint'))
+			or Motor:FindFirstAncestorWhichIsA('Accoutrement')
+			or Motor:FindFirstAncestorWhichIsA('Tool') then
+			continue
 		end
 
-		-- // the motor lives in its Part1, so Part.CFrame * C1 is the joint even while animated
-		local Motor = Part:FindFirstChild(Node[2])
-		if Motor and Motor:IsA('JointInstance') then
-			return Part, { Node[1], Motor.C1.Position }
+		local A, B = Motor.Part0, Motor.Part1
+		if A == B or not IsBodyPart(Hum, A) or not IsBodyPart(Hum, B) or Incoming[B] then
+			continue
 		end
-		return nil, nil
+
+		local LimbA, LimbB = Hum:GetLimb(A), Hum:GetLimb(B)
+		if (LimbA ~= Limb.Torso and LimbA ~= LimbB) or LimbA == Limb.Head then
+			continue
+		end
+
+		Incoming[B], HasChild[A] = Motor, true
+		if LimbA == Limb.Torso and LimbB == Limb.Head then
+			Neck = Motor
+		elseif IsR15 and Hum:GetBodyPartR15(A) == BodyPartR15.LowerTorso
+			and Hum:GetBodyPartR15(B) == BodyPartR15.UpperTorso then
+			Waist = Motor
+		end
 	end
 
-	for I = 1, #Rig do
-		local A, NodeA = Resolve(Rig[I][1])
-		local B, NodeB = Resolve(Rig[I][2])
-		if A and B then
-			Map[I] = { A, NodeA, B, NodeB }
+	-- // Branch from the neck and pelvis to keep the spine centered between the limbs.
+	for B, Motor in Incoming do
+		local A = Motor.Part0
+		local LimbB = Hum:GetLimb(B)
+		local From, Bottom = Incoming[A] or A, false
+		if Motor ~= Neck and Motor ~= Waist and Hum:GetLimb(A) == Limb.Torso then
+			local IsLeg = LimbB == Limb.LeftLeg or LimbB == Limb.RightLeg
+			From = (IsLeg and Waist or not IsLeg and Neck) or From
+			Bottom = not IsR15 and IsLeg
+		end
+		if Motor ~= Waist and (IsR15 or Motor ~= Neck) then
+			Map[#Map + 1] = { From, From == A and A or From.Part1, Bottom, Motor, B }
+		end
+		if not HasChild[B] then
+			Map[#Map + 1] = { Motor, B, false, B, B, not IsR15 and LimbB ~= Limb.Head }
 		end
 	end
 
+	if not IsR15 and Neck then
+		Map[#Map + 1] = { Neck, Neck.Part1, false, Neck.Part0, Neck.Part0, true }
+	end
 	return Map
 end
 
-function ESP.Skel:Draw(Esp, On, Data)
+function ESP.Skel:Draw(Esp, On, Hum)
 	if not On then
 		self:Hide()
 		return
 	end
 
-	if not self['Pairs'] then
-		self['Pairs'] = table.create(BoneMax)
-		for I = 1, BoneMax do
-			self['Pairs'][I] = NewPair(Esp['LineParent'])
-		end
-	end
-
 	local F, Pairs = Esp['F'], self['Pairs']
-	local Map = self:Build(Data['Char'], Esp['Now'])
-
-	for I = 1, BoneMax do
+	local Map = self:Build(Hum, Esp['Now'])
+	for I = 1, #Map do
 		local Bone = Map[I]
-		local X1, Y1, OnA, X2, Y2, OnB
-		if Bone then
-			X1, Y1, OnA = Esp:Project(JointPos(Bone[1], Bone[2]))
-			X2, Y2, OnB = Esp:Project(JointPos(Bone[3], Bone[4]))
+		local A = JointPos(Bone[1], Bone[2], Bone[3])
+		local B = JointPos(Bone[4], Bone[5], Bone[6])
+		if A and B then
+			local X1, Y1, OnA = Esp:Project(A)
+			local X2, Y2, OnB = Esp:Project(B)
+			if OnA and OnB then
+				while #Pairs < I do
+					Pairs[#Pairs + 1] = NewPair(Esp['LineParent'])
+				end
+				DrawPair(Pairs[I], X1, Y1, X2, Y2, F['SkeletonColor'], 1, F['SkeletonOutline'], F['SkeletonOutlineColor'])
+				continue
+			end
 		end
-
-		if OnA and OnB then
-			DrawPair(Pairs[I], X1, Y1, X2, Y2, F['SkeletonColor'], 1, F['SkeletonOutline'], F['SkeletonOutlineColor'])
-		else
-			HidePair(Pairs[I])
-		end
+		HidePair(Pairs[I])
+	end
+	for I = #Map + 1, #Pairs do
+		HidePair(Pairs[I])
 	end
 end
 
@@ -1681,7 +1643,6 @@ function ESP.Object:Refresh()
 		self['Tool'] = nil
 		self['ToolStr'] = ''
 		self['Base'] = nil
-		self['Skel']['Char'] = nil
 	end
 
 	if not Char then
@@ -1694,19 +1655,25 @@ function ESP.Object:Refresh()
 		self['Hum'] = Hum
 	end
 
-	local Part = self['Part']
-	if not Part or Part.Parent ~= Char then
-		self['Part'] = Char:FindFirstChild('HumanoidRootPart')
-			or Char:FindFirstChild('UpperTorso')
-			or Char:FindFirstChild('Torso')
-			or Char:FindFirstChild('LowerTorso')
-			or Char:FindFirstChild('Head')
+	if not Hum then
+		return
 	end
 
-	local HeadPart = self['HeadPart']
-	if not HeadPart or HeadPart.Parent ~= Char then
-		self['HeadPart'] = Char:FindFirstChild('Head')
+	local Part, Head = Hum.RootPart, self['HeadPart']
+	if not Part or not Head or Head.Parent ~= Char then
+		Head = nil
+		for _, Child in Char:GetChildren() do
+			if IsBodyPart(Hum, Child) then
+				local Kind = Hum:GetLimb(Child)
+				if Kind == Limb.Head then
+					Head = Child
+				elseif Kind == Limb.Torso then
+					Part = Part or Child
+				end
+			end
+		end
 	end
+	self['Part'], self['HeadPart'] = Part or Head, Head
 
 	return Char, Hum, self['Part']
 end
@@ -1721,7 +1688,7 @@ function ESP.Object:Limbs(Char, Root, Now)
 	table.clear(Limb)
 
 	for _, Part in Char:GetChildren() do
-		if BodyPart[Part.Name] and Part:IsA('BasePart') then
+		if IsBodyPart(self['Hum'], Part) then
 			Limb[#Limb + 1] = Part
 		elseif Head and Part:IsA('Accessory') then
 			local Handle = Part:FindFirstChild('Handle')
@@ -1808,7 +1775,7 @@ function ESP.Object:Render(Esp, Data)
 	self['Health']:Draw(F['Healthbar'], Data['Health'], Data['HealthVal'], Esp['HCfg'], H - 2, Data['HealthDirect'])
 	self['Armor']:Draw(F['Armorbar'], 1, 100, Esp['ACfg'], W - 2)
 	self['Flag']:Draw(Esp, F['EspFlags'], Data)
-	self['Skel']:Draw(Esp, F['Skeletons'], Data)
+	self['Skel']:Draw(Esp, F['Skeletons'], self['Hum'])
 	self['HL']:Draw(Esp, F['Highlights'], Data['Char'], self['Hum'])
 	self['Head']:Draw(Esp, F['Head'], Data)
 	self['Trace']:Draw(Esp, F['Tracers'], Data)
@@ -2017,7 +1984,7 @@ function ESP:Step()
 	local F = self['F']
 	local HL = F['Highlights']
 	local Team = F['TeamCheck'] and Local.Team
-	local Menu = GetGenv().Library
+	local Menu = Env.Library
 	local Shut = Menu and Menu.Window and Menu.Window.Open
 	local Tint = self['Tint']
 	local Keys = self['TintKeys']
@@ -2082,9 +2049,10 @@ function ESP:Boot()
 		IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		DisplayOrder = 1,
-		Parent = Hui,
+		Parent = GetGenv and Hui or Local:WaitForChild('PlayerGui'),
 	})
 
+	self['LineParent'] = not Drawing and self['Gui'] or nil
 	self['Temp'], self['TempRefs'] = self:Build()
 	self['Temp'].Visible = false
 	self['Temp'].Parent = self['Gui']
@@ -2140,6 +2108,7 @@ function ESP:Unload()
 	if self['Gui'] then
 		self['Gui']:Destroy()
 		self['Gui'] = nil
+		self['LineParent'] = nil
 		self['Temp'] = nil
 		self['TempRefs'] = nil
 	end
@@ -2273,7 +2242,7 @@ function Preview:SetModel(Model, Camera)
 
 	self['Camera'] = Camera
 	if Model and Camera then
-		self['Target'] = ESP.Object:New({ Name = Local.Name, DisplayName = Local.DisplayName, Character = Model }, self)
+		self['Target'] = ESP.Object:New({ Name = Local and Local.Name or Model.Name, DisplayName = Local and Local.DisplayName or Model.Name, Character = Model }, self)
 	end
 end
 
@@ -2298,6 +2267,8 @@ function Preview:Destroy()
 	self['Gui']:Destroy()
 end
 
-ESP:Init()
+if Local then
+	ESP:Init()
+end
 
 return ESP
